@@ -35,6 +35,7 @@
 #include "core/object/object.h"
 #include "core/object/ref_counted.h"
 #include "core/os/thread_safe.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/iterable.h"
 #include "scene/scene_string_names.h" // IWYU pragma: export. Make available to all Nodes.
 
@@ -776,6 +777,11 @@ public:
 
 	static void print_orphan_nodes();
 	static TypedArray<int> get_orphan_node_ids();
+
+	// Added for Baby Godot: lets scripts unlock properties that `_validate_property` marks as read-only.
+	static void set_property_unlocked(const StringName &p_name, bool p_unlocked);
+	static bool is_property_unlocked(const StringName &p_name);
+	static void clear_unlocked_properties();
 
 #ifdef TOOLS_ENABLED
 	String validate_child_name(Node *p_child);
