@@ -3633,7 +3633,7 @@ void Node::_validate_property(PropertyInfo &p_property) const {
 	}
 }
 
-// Added for Baby Godot: properties scripts have unlocked from the read-only list above (and in Node2D).
+// Added for Minimal Godot: properties scripts have unlocked from the read-only list above (and in Node2D).
 static HashSet<StringName> unlocked_properties;
 
 void Node::set_property_unlocked(const StringName &p_name, bool p_unlocked) {
@@ -3803,7 +3803,7 @@ void Node::_bind_methods() {
 
 	ClassDB::bind_static_method("Node", D_METHOD("print_orphan_nodes"), &Node::print_orphan_nodes);
 	ClassDB::bind_static_method("Node", D_METHOD("get_orphan_node_ids"), &Node::get_orphan_node_ids);
-	// Added for Baby Godot.
+	// Added for Minimal Godot.
 	ClassDB::bind_static_method("Node", D_METHOD("set_property_unlocked", "name", "unlocked"), &Node::set_property_unlocked);
 	ClassDB::bind_static_method("Node", D_METHOD("is_property_unlocked", "name"), &Node::is_property_unlocked);
 	ClassDB::bind_static_method("Node", D_METHOD("clear_unlocked_properties"), &Node::clear_unlocked_properties);
