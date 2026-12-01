@@ -336,15 +336,17 @@ ___GODOT_COI_RELOAD___
 					startEditor();
 			}
 
+			function notifyUpdate(sw) {
+				// A new build was deployed. The waiting worker only takes over once every tab is closed, so switch now.
+				sw.postMessage('update');
+			}
+
 			window.addEventListener('load', () => {
 				if ('serviceWorker' in navigator) {
 					try {
 						navigator.serviceWorker.register('service.worker.js').then(function (reg) {
 							if (reg.waiting) {
-								if (!window.confirm('Do you want to update?\nClicking "OK" will reload all active instances!')) {
-									return;
-								}
-								sw.postMessage('update');
+								notifyUpdate(reg.waiting);
 							}
 							reg.addEventListener('updatefound', function () {
 								const update = reg.installing;
@@ -700,6 +702,7 @@ ___GODOT_BROTLI_SCRIPT___
 					resetPromise.then(function () {
 						return editor.init('godot.editor');
 					}).then(function () {
+						try { sessionStorage.removeItem('engineInitRetry'); } catch (e) { /* ignore */ }
 						const launchEditor = function () {
 							showEditorDialog();
 							const args = ['--path', '/home/web_user', '--editor', '--single-window', '--rendering-driver', "opengl3"];
@@ -743,6 +746,20 @@ ___GODOT_BROTLI_SCRIPT___
 							try { localStorage.setItem('loadedChapter', chapterKey); } catch (e) { /* ignore */ }
 							return launchEditor();
 						}).catch(displayFailureNotice);
+					}, function (err) {
+						// Engine init failed (e.g. the WASM failed to instantiate). This is usually transient and
+						// a reload fixes it, so do that once automatically. The sessionStorage flag prevents loops.
+						console.error('Engine initialization failed:', err);
+						let retried = true;
+						try {
+							retried = !!sessionStorage.getItem('engineInitRetry');
+							sessionStorage.setItem('engineInitRetry', '1');
+						} catch (e) { /* can't guard against loops, so don't retry */ }
+						if (!retried) {
+							location.reload();
+							return;
+						}
+						displayFailureNotice(err);
 					}).catch(displayFailureNotice);
 				}
 			}

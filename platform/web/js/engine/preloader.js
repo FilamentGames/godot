@@ -21,6 +21,10 @@ const Preloader = /** @constructor */ function () { // eslint-disable-line no-un
 			start: function (controller) {
 				onloadprogress(reader, controller).then(function () {
 					controller.close();
+				}, function (err) {
+					// Propagate network errors; otherwise consumers of this stream wait forever.
+					load_status.done = true;
+					controller.error(err);
 				});
 			},
 		}), { headers: response.headers });

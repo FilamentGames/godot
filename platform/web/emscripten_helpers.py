@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 
 from SCons.Util import WhereIs
 
@@ -101,10 +102,15 @@ def create_template_zip(env, js, wasm, side):
         in_files.append("#misc/logo/icon.png")
         out_files.append(zip_dir.File("favicon.png"))
         # PWA
+        # The service worker serves cached files first and only refreshes its cache when its own bytes change.
+        # The version string alone is identical across builds of the same Godot version, which would keep
+        # serving stale (and possibly mismatched) godot.editor.js / .wasm after a deploy, so add a build ID.
+        sw_subst_dict = dict(subst_dict)
+        sw_subst_dict["___GODOT_VERSION___"] = "%s-%d" % (get_build_version(False), int(time.time()))
         service_worker = env.Substfile(
             target="#bin/godot${PROGSUFFIX}.service.worker.js",
             source=service_worker,
-            SUBST_DICT=subst_dict,
+            SUBST_DICT=sw_subst_dict,
         )
         in_files.append(service_worker)
         out_files.append(zip_dir.File("service.worker.js"))
