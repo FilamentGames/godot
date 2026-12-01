@@ -281,7 +281,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 	 * @param {string} loadPath
 	 * @param {Response} response
 	 */
-	Config.prototype.getModuleConfig = function (loadPath, response) {
+	Config.prototype.getModuleConfig = function (loadPath, response, onInstantiateError) {
 		let r = response;
 		const gdext = this.gdextensionLibs;
 		return {
@@ -295,12 +295,19 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 				function done(result) {
 					onSuccess(result['instance'], result['module']);
 				}
+				// Emscripten only catches synchronous errors from this hook. An asynchronous failure must be
+				// reported explicitly, otherwise the runtime waits on the 'wasm-instantiate' dependency forever.
+				function fail(err) {
+					if (typeof onInstantiateError === 'function') {
+						onInstantiateError(err);
+					}
+				}
 				if (typeof (WebAssembly.instantiateStreaming) !== 'undefined') {
-					WebAssembly.instantiateStreaming(Promise.resolve(r), imports).then(done);
+					WebAssembly.instantiateStreaming(Promise.resolve(r), imports).then(done, fail);
 				} else {
 					r.arrayBuffer().then(function (buffer) {
-						WebAssembly.instantiate(buffer, imports).then(done);
-					});
+						return WebAssembly.instantiate(buffer, imports);
+					}).then(done, fail);
 				}
 				r = null;
 				return {};

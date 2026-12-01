@@ -1,4 +1,10 @@
-				if (!window.crossOriginIsolated && 'serviceWorker' in navigator) {
+				if (window.crossOriginIsolated) {
+					// Isolated: clear the loop guard so a later non-isolated load in this tab (e.g. a hard
+					// refresh, which bypasses the service worker) can reload into isolation again.
+					try {
+						sessionStorage.removeItem('coiReload');
+					} catch (e) { /* ignore */ }
+				} else if ('serviceWorker' in navigator) {
 						// Not isolated yet: the service worker supplies COOP/COEP once it controls the page.
 						// Reload when it takes control, and don't start the (threaded) engine before then.
 						// The sessionStorage flag guards against reload loops.
