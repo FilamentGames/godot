@@ -547,8 +547,11 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 
 	for (const char *property : read_only_properties) {
 		if (p_property.name == property) {
-			// To hde completely, set to PROPERTY_USAGE_NONE.
-			p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+			// To hide completely, set to PROPERTY_USAGE_NONE.
+			// Scripts can unlock a property via Node.set_property_unlocked().
+			if (!is_property_unlocked(p_property.name)) {
+				p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+			}
 			break;
 		}
 	}

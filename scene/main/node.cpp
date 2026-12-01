@@ -3625,10 +3625,31 @@ void Node::_validate_property(PropertyInfo &p_property) const {
 
 	for (const char *property : read_only_properties) {
 		if (p_property.name == property) {
-			p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+			if (!is_property_unlocked(p_property.name)) {
+				p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+			}
 			break;
 		}
 	}
+}
+
+// Added for Minimal Godot: properties scripts have unlocked from the read-only list above (and in Node2D).
+static HashSet<StringName> unlocked_properties;
+
+void Node::set_property_unlocked(const StringName &p_name, bool p_unlocked) {
+	if (p_unlocked) {
+		unlocked_properties.insert(p_name);
+	} else {
+		unlocked_properties.erase(p_name);
+	}
+}
+
+bool Node::is_property_unlocked(const StringName &p_name) {
+	return unlocked_properties.has(p_name);
+}
+
+void Node::clear_unlocked_properties() {
+	unlocked_properties.clear();
 }
 
 String Node::_to_string() {
@@ -3782,6 +3803,10 @@ void Node::_bind_methods() {
 
 	ClassDB::bind_static_method("Node", D_METHOD("print_orphan_nodes"), &Node::print_orphan_nodes);
 	ClassDB::bind_static_method("Node", D_METHOD("get_orphan_node_ids"), &Node::get_orphan_node_ids);
+	// Added for Minimal Godot.
+	ClassDB::bind_static_method("Node", D_METHOD("set_property_unlocked", "name", "unlocked"), &Node::set_property_unlocked);
+	ClassDB::bind_static_method("Node", D_METHOD("is_property_unlocked", "name"), &Node::is_property_unlocked);
+	ClassDB::bind_static_method("Node", D_METHOD("clear_unlocked_properties"), &Node::clear_unlocked_properties);
 	ClassDB::bind_method(D_METHOD("add_sibling", "sibling", "force_readable_name"), &Node::add_sibling, DEFVAL(false));
 
 	ClassDB::bind_method(D_METHOD("set_name", "name"), &Node::set_name);
