@@ -3606,50 +3606,69 @@ void Node::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 
-	static const char *read_only_properties[] = {
-		// Process
-		"process_mode",
-		"process_priority",
-		"process_physics_priority",
-		"process_thread_group",
-		"process_thread_group_order",
-		"process_thread_messages",
-		// Physics Interpolation
-		"physics_interpolation_mode",
-		// Auto Translate
-		"auto_translate_mode",
-		// Editor Description
-		"editor_description",
-		// Script is handled by editor_inspector.cpp via its set_hide_script() method.
-	};
+	_apply_property_usage_override(p_property);
+}
 
-	for (const char *property : read_only_properties) {
-		if (p_property.name == property) {
-			if (!is_property_unlocked(p_property.name)) {
-				p_property.usage |= PROPERTY_USAGE_READ_ONLY;
-			}
-			break;
-		}
+// Added for Baby Godot: usage overrides (read-only / hidden) keyed by property name.
+// The defaults are registered from each class's `_bind_methods` (see Node and Node2D).
+// Keyed by String rather than StringName so these statics are safe to destroy after StringName cleanup.
+struct PropertyUsageOverride {
+	uint32_t usage = 0;
+	String class_name;
+};
+static HashMap<String, PropertyUsageOverride> property_usage_overrides;
+static HashMap<String, PropertyUsageOverride> default_property_usage_overrides;
+
+void Node::_register_default_property_usage(const StringName &p_class, Span<const char *> p_names, uint32_t p_usage) {
+	for (const char *name : p_names) {
+		PropertyUsageOverride entry;
+		entry.usage = p_usage;
+		entry.class_name = String(p_class);
+		default_property_usage_overrides[String(name)] = entry;
+		property_usage_overrides[String(name)] = entry;
 	}
 }
 
-// Added for Minimal Godot: properties scripts have unlocked from the read-only list above (and in Node2D).
-static HashSet<StringName> unlocked_properties;
-
-void Node::set_property_unlocked(const StringName &p_name, bool p_unlocked) {
-	if (p_unlocked) {
-		unlocked_properties.insert(p_name);
-	} else {
-		unlocked_properties.erase(p_name);
+void Node::_apply_property_usage_override(PropertyInfo &p_property) const {
+	if (property_usage_overrides.is_empty()) {
+		return;
+	}
+	const PropertyUsageOverride *entry = property_usage_overrides.getptr(p_property.name);
+	if (!entry || !is_class(entry->class_name)) {
+		return;
+	}
+	// READ_ONLY is taken from the override. EDITOR can only be cleared (to hide the property),
+	// never added, so a property the engine keeps out of the inspector stays out. Other bits (STORAGE etc.) are untouched.
+	p_property.usage = (p_property.usage & ~PROPERTY_USAGE_READ_ONLY) | (entry->usage & PROPERTY_USAGE_READ_ONLY);
+	if (!(entry->usage & PROPERTY_USAGE_EDITOR)) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 }
 
-bool Node::is_property_unlocked(const StringName &p_name) {
-	return unlocked_properties.has(p_name);
+void Node::set_property_usage_override(const StringName &p_name, uint32_t p_usage, const StringName &p_class) {
+	const String name = p_name;
+	String class_name = p_class;
+	if (class_name.is_empty()) {
+		const PropertyUsageOverride *existing = property_usage_overrides.getptr(name);
+		class_name = existing ? existing->class_name : String("Node");
+	}
+	PropertyUsageOverride entry;
+	entry.usage = p_usage;
+	entry.class_name = class_name;
+	property_usage_overrides[name] = entry;
 }
 
-void Node::clear_unlocked_properties() {
-	unlocked_properties.clear();
+int64_t Node::get_property_usage_override(const StringName &p_name) {
+	const PropertyUsageOverride *entry = property_usage_overrides.getptr(String(p_name));
+	return entry ? (int64_t)entry->usage : -1;
+}
+
+void Node::remove_property_usage_override(const StringName &p_name) {
+	property_usage_overrides.erase(String(p_name));
+}
+
+void Node::reset_property_usage_overrides() {
+	property_usage_overrides = default_property_usage_overrides;
 }
 
 String Node::_to_string() {
@@ -3803,10 +3822,30 @@ void Node::_bind_methods() {
 
 	ClassDB::bind_static_method("Node", D_METHOD("print_orphan_nodes"), &Node::print_orphan_nodes);
 	ClassDB::bind_static_method("Node", D_METHOD("get_orphan_node_ids"), &Node::get_orphan_node_ids);
-	// Added for Minimal Godot.
-	ClassDB::bind_static_method("Node", D_METHOD("set_property_unlocked", "name", "unlocked"), &Node::set_property_unlocked);
-	ClassDB::bind_static_method("Node", D_METHOD("is_property_unlocked", "name"), &Node::is_property_unlocked);
-	ClassDB::bind_static_method("Node", D_METHOD("clear_unlocked_properties"), &Node::clear_unlocked_properties);
+	// Added for Baby Godot.
+	ClassDB::bind_static_method("Node", D_METHOD("set_property_usage_override", "name", "usage", "class_name"), &Node::set_property_usage_override, DEFVAL(StringName()));
+	ClassDB::bind_static_method("Node", D_METHOD("get_property_usage_override", "name"), &Node::get_property_usage_override);
+	ClassDB::bind_static_method("Node", D_METHOD("remove_property_usage_override", "name"), &Node::remove_property_usage_override);
+	ClassDB::bind_static_method("Node", D_METHOD("reset_property_usage_overrides"), &Node::reset_property_usage_overrides);
+
+	// Locked in the inspector by default. Scripts can unlock or hide these via the overrides above.
+	static const char *read_only_properties[] = {
+		// Process
+		"process_mode",
+		"process_priority",
+		"process_physics_priority",
+		"process_thread_group",
+		"process_thread_group_order",
+		"process_thread_messages",
+		// Physics Interpolation
+		"physics_interpolation_mode",
+		// Auto Translate
+		"auto_translate_mode",
+		// Editor Description
+		"editor_description",
+		// Script is handled by editor_inspector.cpp via its set_hide_script() method.
+	};
+	_register_default_property_usage("Node", read_only_properties, PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY);
 	ClassDB::bind_method(D_METHOD("add_sibling", "sibling", "force_readable_name"), &Node::add_sibling, DEFVAL(false));
 
 	ClassDB::bind_method(D_METHOD("set_name", "name"), &Node::set_name);
