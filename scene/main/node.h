@@ -35,7 +35,7 @@
 #include "core/object/object.h"
 #include "core/object/ref_counted.h"
 #include "core/os/thread_safe.h"
-#include "core/templates/hash_set.h"
+#include "core/templates/span.h"
 #include "core/templates/iterable.h"
 #include "scene/scene_string_names.h" // IWYU pragma: export. Make available to all Nodes.
 
@@ -413,6 +413,9 @@ protected:
 	void _call_unhandled_key_input(const Ref<InputEvent> &p_event);
 
 	void _validate_property(PropertyInfo &p_property) const;
+	// Added for Baby Godot: see set_property_usage_override().
+	static void _register_default_property_usage(const StringName &p_class, Span<const char *> p_names, uint32_t p_usage);
+	void _apply_property_usage_override(PropertyInfo &p_property) const;
 	virtual String _to_string() override;
 
 	// Localization
@@ -778,10 +781,13 @@ public:
 	static void print_orphan_nodes();
 	static TypedArray<int> get_orphan_node_ids();
 
-	// Added for Baby Godot: lets scripts unlock properties that `_validate_property` marks as read-only.
-	static void set_property_unlocked(const StringName &p_name, bool p_unlocked);
-	static bool is_property_unlocked(const StringName &p_name);
-	static void clear_unlocked_properties();
+	// Added for Baby Godot: per-property usage overrides (read-only / hidden), settable from script.
+	// A property with no override is left as-is (editable). `p_usage` only uses PROPERTY_USAGE_EDITOR and PROPERTY_USAGE_READ_ONLY.
+	// `p_class` limits the override to nodes of that class; empty keeps the existing entry's class, or "Node" for a new entry.
+	static void set_property_usage_override(const StringName &p_name, uint32_t p_usage, const StringName &p_class = StringName());
+	static int64_t get_property_usage_override(const StringName &p_name); // -1 when there is no override.
+	static void remove_property_usage_override(const StringName &p_name);
+	static void reset_property_usage_overrides(); // Back to the defaults registered by the classes.
 
 #ifdef TOOLS_ENABLED
 	String validate_child_name(Node *p_child);

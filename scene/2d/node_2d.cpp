@@ -514,13 +514,11 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "global_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_global_scale", "get_global_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "global_skew", PROPERTY_HINT_NONE, "radians_as_degrees", PROPERTY_USAGE_NONE), "set_global_skew", "get_global_skew");
 	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM2D, "global_transform", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_global_transform", "get_global_transform");
-}
 
-void Node2D::_validate_property(PropertyInfo &p_property) const {
-
+	// Locked in the inspector by default for Node2D only. Scripts can unlock or hide these via Node.set_property_usage_override().
 	static const char *read_only_properties[] = {
-		// Node-level items are disabled in Node.cpp
-		
+		// Node-level items are registered in Node.cpp
+
 		// - Inherited CanvasItem Properties
 		// 	 This only affects Node2D items. If needed globally, move to the CanvasItem class.
 		// Visibility
@@ -544,17 +542,12 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 		"material",
 		"use_parent_material",
 	};
+	_register_default_property_usage("Node2D", read_only_properties, PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY);
+}
 
-	for (const char *property : read_only_properties) {
-		if (p_property.name == property) {
-			// To hide completely, set to PROPERTY_USAGE_NONE.
-			// Scripts can unlock a property via Node.set_property_unlocked().
-			if (!is_property_unlocked(p_property.name)) {
-				p_property.usage |= PROPERTY_USAGE_READ_ONLY;
-			}
-			break;
-		}
-	}
+void Node2D::_validate_property(PropertyInfo &p_property) const {
+	// Runs after CanvasItem's validation, so these overrides get the last word on the inherited properties.
+	_apply_property_usage_override(p_property);
 }
 
 Node2D::Node2D() {
