@@ -184,6 +184,11 @@ void EditorRunBar::_update_main_panel_tabs() {
 	// Replace the pause icon with play if the editor is currently paused to make the lack of main play button less confusing.
 	const StringName &icon_name = pause_button->is_pressed() ? SNAME("MainPlay") : SNAME("Pause");
 	pause_button->set_button_icon(get_editor_theme_icon(icon_name));
+
+	// Run autosave; since we usually aren't stopping the game in Baby Godot the usual autosave flow doesn't work as that only runs on initial play.
+	if (!pause_button->is_pressed()) {
+		EditorNode::get_singleton()->try_autosave();
+	}
 }
 
 void EditorRunBar::_movie_maker_item_pressed(int p_id) {
