@@ -110,21 +110,187 @@ autoAddDeps(GodotConfig, '$GodotConfig');
 mergeInto(LibraryManager.library, GodotConfig);
 
 const GodotFS = {
-	$GodotFS__deps: ['$FS', '$IDBFS', '$GodotRuntime'],
+	$GodotFS__deps: ['$FS', '$IDBFS', '$PATH_FS', '$GodotRuntime'],
 	$GodotFS__postset: [
 		'Module["initFS"] = GodotFS.init;',
 		'Module["copyToFS"] = GodotFS.copy_to_fs;',
 		'Module["fileExists"] = GodotFS.exists;',
+		'Module["fsSyncPending"] = GodotFS.is_sync_pending;',
 	].join(''),
 	$GodotFS: {
 		// ERRNO_CODES works every odd version of emscripten, but this will break too eventually.
 		ENOENT: 44,
+		ENOTDIR: 54,
+		// Delay between the first unsynced change and the automatic sync that persists it.
+		AUTO_SYNC_DELAY_MS: 250,
+		// Longest wait between retries after a failed sync.
+		MAX_RETRY_DELAY_MS: 30000,
 		_idbfs: false,
 		_syncing: false,
 		_mount_points: [],
+		// Paths under a persistent mount point changed since the last sync (a Set, created in init).
+		// Syncing writes or deletes only these IndexedDB entries instead of comparing the whole
+		// file system with the whole database, which takes several seconds on large projects.
+		_dirty: null,
+		// Keys known to be stored in IndexedDB, per mount point (Sets).
+		_remote_keys: {},
+		_fs_wrapped: false,
+		_sync_promise: null,
+		_queued_sync_promise: null,
+		_auto_sync_timer: null,
+		_retry_delay_ms: 0,
 
 		is_persistent: function () {
 			return GodotFS._idbfs ? 1 : 0;
+		},
+
+		// Whether changes to persistent paths have not been written to IndexedDB yet.
+		is_sync_pending: function () {
+			return GodotFS._syncing
+				|| GodotFS._auto_sync_timer !== null
+				|| (GodotFS._dirty !== null && GodotFS._dirty.size > 0);
+		},
+
+		_mount_for: function (path) {
+			for (let i = 0; i < GodotFS._mount_points.length; i++) {
+				const mount_point = GodotFS._mount_points[i];
+				if (path.startsWith(`${mount_point}/`)) {
+					return mount_point;
+				}
+			}
+			return null;
+		},
+
+		// Records that a path changed. Pass is_absolute when the path is already absolute and
+		// normalized, as FS.getPath returns it.
+		_mark: function (path, is_absolute) {
+			if (!GodotFS._idbfs || typeof path !== 'string') {
+				return;
+			}
+			const abs_path = is_absolute ? path : PATH_FS.resolve(path);
+			if (GodotFS._mount_for(abs_path) === null) {
+				return;
+			}
+			GodotFS._dirty.add(abs_path);
+			GodotFS._schedule_auto_sync(GodotFS.AUTO_SYNC_DELAY_MS);
+		},
+
+		_mark_node: function (node) {
+			if (GodotFS._idbfs && node) {
+				GodotFS._mark(FS.getPath(node), true);
+			}
+		},
+
+		_mark_path_or_node: function (path_or_node) {
+			if (typeof path_or_node === 'string') {
+				GodotFS._mark(path_or_node, false);
+			} else {
+				GodotFS._mark_node(path_or_node);
+			}
+		},
+
+		// Records a path and, if it is a directory, everything inside it.
+		_mark_tree: function (abs_path) {
+			GodotFS._mark(abs_path, true);
+			let stat;
+			try {
+				stat = FS.stat(abs_path);
+			} catch (e) {
+				return;
+			}
+			if (!FS.isDir(stat.mode)) {
+				return;
+			}
+			FS.readdir(abs_path).forEach(function (name) {
+				if (name !== '.' && name !== '..') {
+					GodotFS._mark_tree(`${abs_path}/${name}`);
+				}
+			});
+		},
+
+		// Wraps the FS calls that change files, so that sync knows which entries to write.
+		// This runs at the FS level because Godot's own close notification reports the
+		// temporary file of a safe save, and renames and new directories are not reported.
+		_wrap_fs: function () {
+			if (GodotFS._fs_wrapped) {
+				return;
+			}
+			GodotFS._fs_wrapped = true;
+			function after(name, mark) {
+				const original = FS[name];
+				if (typeof original !== 'function') {
+					return;
+				}
+				FS[name] = function (...args) {
+					const ret = original.apply(FS, args);
+					try {
+						mark(...args);
+					} catch (e) {
+						// Never let change tracking break a file operation that succeeded.
+						GodotRuntime.error('Failed to track file system change', e);
+					}
+					return ret;
+				};
+			}
+			const mark_path = function (path) {
+				GodotFS._mark(path, false);
+			};
+			const mark_stream = function (stream) {
+				GodotFS._mark_node(stream.node);
+			};
+			const mark_fd = function (fd) {
+				GodotFS._mark_node(FS.getStreamChecked(fd).node);
+			};
+			after('write', mark_stream);
+			after('msync', mark_stream);
+			after('mknod', mark_path);
+			after('mkdir', mark_path);
+			after('symlink', function (old_path, new_path) {
+				GodotFS._mark(new_path, false);
+			});
+			after('unlink', mark_path);
+			after('rmdir', mark_path);
+			after('utime', mark_path);
+			after('chmod', GodotFS._mark_path_or_node);
+			after('truncate', GodotFS._mark_path_or_node);
+			after('fchmod', mark_fd);
+			after('ftruncate', mark_fd);
+			after('rename', function (old_path, new_path) {
+				const old_abs = PATH_FS.resolve(old_path);
+				GodotFS._mark(old_abs, true);
+				GodotFS._mark_tree(PATH_FS.resolve(new_path));
+				// A renamed directory takes its stored children with it: delete those entries.
+				const mount_point = GodotFS._mount_for(old_abs);
+				const keys = mount_point === null ? null : GodotFS._remote_keys[mount_point];
+				if (keys) {
+					const prefix = `${old_abs}/`;
+					keys.forEach(function (key) {
+						if (key.startsWith(prefix)) {
+							GodotFS._mark(key, true);
+						}
+					});
+				}
+			});
+			// Remember which keys IndexedDB holds when the file system is populated from it.
+			const get_remote_set = IDBFS.getRemoteSet;
+			IDBFS.getRemoteSet = function (mount, callback) {
+				get_remote_set(mount, function (err, remote) {
+					if (!err && remote) {
+						GodotFS._remote_keys[mount.mountpoint] = new Set(Object.keys(remote.entries));
+					}
+					callback(err, remote);
+				});
+			};
+		},
+
+		_schedule_auto_sync: function (delay_ms) {
+			if (GodotFS._auto_sync_timer !== null) {
+				return;
+			}
+			GodotFS._auto_sync_timer = setTimeout(function () {
+				GodotFS._auto_sync_timer = null;
+				GodotFS.sync();
+			}, delay_ms);
 		},
 
 		// Initialize godot file system, setting up persistent paths.
@@ -139,7 +305,12 @@ const GodotFS = {
 			if (!persistentPaths.length) {
 				return Promise.resolve();
 			}
-			GodotFS._mount_points = persistentPaths.slice();
+			GodotFS._mount_points = persistentPaths.map(function (path) {
+				return PATH_FS.resolve(path);
+			});
+			GodotFS._dirty = new Set();
+			GodotFS._remote_keys = {};
+			GodotFS._wrap_fs();
 
 			function createRecursive(dir) {
 				try {
@@ -184,24 +355,176 @@ const GodotFS = {
 					delete IDBFS.dbs[path];
 				}
 			});
+			if (GodotFS._auto_sync_timer !== null) {
+				clearTimeout(GodotFS._auto_sync_timer);
+				GodotFS._auto_sync_timer = null;
+			}
 			GodotFS._mount_points = [];
 			GodotFS._idbfs = false;
 			GodotFS._syncing = false;
+			GodotFS._dirty = null;
+			GodotFS._remote_keys = {};
+			GodotFS._sync_promise = null;
+			GodotFS._queued_sync_promise = null;
+			GodotFS._retry_delay_ms = 0;
 		},
 
+		// Writes the changed paths to IndexedDB. Returns a promise that resolves with an error,
+		// or null, once every change made before the call is stored. A call made while a sync
+		// is running is queued to run after it, and queued calls share one sync.
 		sync: function () {
+			if (!GodotFS._idbfs) {
+				return Promise.resolve(null);
+			}
 			if (GodotFS._syncing) {
-				GodotRuntime.error('Already syncing!');
-				return Promise.resolve();
+				if (GodotFS._queued_sync_promise === null) {
+					GodotFS._queued_sync_promise = GodotFS._sync_promise.then(function () {
+						GodotFS._queued_sync_promise = null;
+						return GodotFS.sync();
+					});
+				}
+				return GodotFS._queued_sync_promise;
+			}
+			if (GodotFS._auto_sync_timer !== null) {
+				clearTimeout(GodotFS._auto_sync_timer);
+				GodotFS._auto_sync_timer = null;
 			}
 			GodotFS._syncing = true;
-			return new Promise(function (resolve, reject) {
-				FS.syncfs(false, function (error) {
-					if (error) {
-						GodotRuntime.error(`Failed to save IDB file system: ${error.message}`);
+			GodotFS._sync_promise = GodotFS._flush_dirty().then(function (error) {
+				GodotFS._syncing = false;
+				if (error) {
+					GodotRuntime.error(`Failed to save IDB file system: ${error.message}`);
+					// The failed changes are dirty again: retry later, waiting longer each time.
+					GodotFS._retry_delay_ms = Math.min(Math.max(GodotFS._retry_delay_ms * 2, 1000), GodotFS.MAX_RETRY_DELAY_MS);
+					if (GodotFS._idbfs) {
+						GodotFS._schedule_auto_sync(GodotFS._retry_delay_ms);
 					}
-					GodotFS._syncing = false;
-					resolve(error);
+				} else {
+					GodotFS._retry_delay_ms = 0;
+				}
+				return error;
+			});
+			return GodotFS._sync_promise;
+		},
+
+		_flush_dirty: function () {
+			const paths = Array.from(GodotFS._dirty);
+			GodotFS._dirty.clear();
+			const by_mount = {};
+			paths.forEach(function (path) {
+				const mount_point = GodotFS._mount_for(path);
+				if (mount_point === null) {
+					return;
+				}
+				if (!by_mount[mount_point]) {
+					by_mount[mount_point] = new Set();
+				}
+				const batch = by_mount[mount_point];
+				batch.add(path);
+				// IndexedDB needs an entry for every parent directory too. A stored directory's
+				// own parents are stored already, so stop at the first one that is.
+				const keys = GodotFS._remote_keys[mount_point];
+				let parent = path.slice(0, path.lastIndexOf('/'));
+				while (parent.length > mount_point.length && !(keys && keys.has(parent)) && !batch.has(parent)) {
+					batch.add(parent);
+					parent = parent.slice(0, parent.lastIndexOf('/'));
+				}
+			});
+			const mount_points = Object.keys(by_mount);
+			if (!mount_points.length) {
+				return Promise.resolve(null);
+			}
+			return Promise.all(mount_points.map(function (mount_point) {
+				return GodotFS._flush_mount(mount_point, Array.from(by_mount[mount_point]));
+			})).then(function (errors) {
+				return errors.find(function (error) {
+					return error;
+				}) || null;
+			});
+		},
+
+		// Writes or deletes the IndexedDB entries of the given paths in one transaction.
+		_flush_mount: function (mount_point, paths) {
+			return new Promise(function (resolve) {
+				const requeue = function () {
+					if (GodotFS._dirty !== null) {
+						paths.forEach(function (path) {
+							GodotFS._dirty.add(path);
+						});
+					}
+				};
+				IDBFS.getDB(mount_point, function (db_error, db) {
+					if (db_error) {
+						requeue();
+						resolve(db_error);
+						return;
+					}
+					const stored = [];
+					const removed = [];
+					let finished = false;
+					let transaction;
+					const finish = function (error) {
+						if (finished) {
+							return;
+						}
+						finished = true;
+						const keys = GodotFS._remote_keys[mount_point];
+						if (error) {
+							requeue();
+						} else if (keys) {
+							stored.forEach(function (path) {
+								keys.add(path);
+							});
+							removed.forEach(function (path) {
+								keys.delete(path);
+							});
+						}
+						resolve(error);
+					};
+					try {
+						transaction = db.transaction([IDBFS.DB_STORE_NAME], 'readwrite');
+					} catch (e) {
+						finish(e);
+						return;
+					}
+					transaction.oncomplete = function () {
+						finish(null);
+					};
+					transaction.onerror = function (event) {
+						finish(transaction.error || event.target.error || new Error('IndexedDB transaction failed'));
+					};
+					transaction.onabort = function () {
+						finish(transaction.error || new Error('IndexedDB transaction aborted'));
+					};
+					try {
+						const store = transaction.objectStore(IDBFS.DB_STORE_NAME);
+						paths.forEach(function (path) {
+							// loadLocalEntry calls back synchronously. put() copies the contents
+							// right away, so later writes to the file cannot change this entry.
+							let entry = null;
+							let load_error = null;
+							IDBFS.loadLocalEntry(path, function (err, local_entry) {
+								load_error = err;
+								entry = local_entry;
+							});
+							if (entry) {
+								store.put(entry, path);
+								stored.push(path);
+							} else if (load_error && (load_error.errno === GodotFS.ENOENT || load_error.errno === GodotFS.ENOTDIR)) {
+								store.delete(path);
+								removed.push(path);
+							} else if (load_error) {
+								GodotRuntime.print(`Not saving ${path} to IndexedDB: ${load_error.message}`);
+							}
+						});
+					} catch (e) {
+						try {
+							transaction.abort();
+						} catch (abort_error) {
+							// Already finished.
+						}
+						finish(e);
+					}
 				});
 			});
 		},
