@@ -391,6 +391,20 @@ ___GODOT_BROTLI_SCRIPT___
 			let setStatusNotice;
 			let lastGameEmbedRect = null;
 
+			// Saved files reach IndexedDB a moment after they are written. Ask before leaving while
+			// that is still in progress, since leaving then loses the latest saves.
+			function isFsSyncPending(engine) {
+				const rtenv = engine && engine.rtenv;
+				return !!(rtenv && typeof rtenv['fsSyncPending'] === 'function' && rtenv['fsSyncPending']());
+			}
+
+			window.addEventListener('beforeunload', function (event) {
+				if (isFsSyncPending(editor) || isFsSyncPending(game)) {
+					event.preventDefault();
+					event.returnValue = ''; // Older browsers only show the prompt when this is set.
+				}
+			});
+
 			const statusDialog = document.getElementById('dialog-status');
 
 			function showStatusDialog() {
