@@ -20,6 +20,28 @@ const CACHED_FILES = ___GODOT_CACHE___;
 const CACHEABLE_FILES = ___GODOT_OPT_CACHE___;
 const FULL_CACHE = CACHED_FILES.concat(CACHEABLE_FILES);
 
+/**
+ * Maps a request URL to its cache entry name (as listed in CACHED_FILES/CACHEABLE_FILES):
+ * the path relative to this worker's scope, so files in subfolders (e.g. "scripts/editor.mjs")
+ * match no matter which file requested them. A directory URL (e.g. the site root, as served by
+ * GitHub Pages) maps to its "index.html" when that page is cached.
+ * Returns '' for URLs outside the scope.
+ * @param {string} url
+ * @returns {string}
+ */
+function getCacheKey(url) {
+	const scope = self.registration.scope;
+	const path = url.split('#')[0];
+	if (!path.startsWith(scope)) {
+		return '';
+	}
+	const local = path.slice(scope.length);
+	if ((local === '' || local.endsWith('/')) && FULL_CACHE.includes(`${local}index.html`)) {
+		return `${local}index.html`;
+	}
+	return local;
+}
+
 self.addEventListener('install', (event) => {
 	event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CACHED_FILES)));
 });
@@ -64,9 +86,10 @@ function ensureCrossOriginIsolationHeaders(response) {
  * @param {FetchEvent} event
  * @param {Cache} cache
  * @param {boolean} isCacheable
+ * @param {string} cacheKey Cache entry name to store the response under.
  * @returns {Response}
  */
-async function fetchAndCache(event, cache, isCacheable) {
+async function fetchAndCache(event, cache, isCacheable, cacheKey) {
 	// Use the preloaded response, if it's there
 	/** @type { Response } */
 	let response = await event.preloadResponse;
@@ -81,7 +104,8 @@ async function fetchAndCache(event, cache, isCacheable) {
 
 	if (isCacheable) {
 		// And update the cache
-		cache.put(event.request, response.clone());
+		// Store under the entry name so later lookups (and the navigation full-cache check) find it.
+		cache.put(cacheKey, response.clone());
 	}
 
 	return response;
@@ -95,11 +119,8 @@ self.addEventListener(
 	 */
 	(event) => {
 		const isNavigate = event.request.mode === 'navigate';
-		const url = event.request.url || '';
-		const referrer = event.request.referrer || '';
-		const base = referrer.slice(0, referrer.lastIndexOf('/') + 1);
-		const local = url.startsWith(base) ? url.replace(base, '') : '';
-		const isCacheable = FULL_CACHE.some((v) => v === local) || (base === referrer && base.endsWith(CACHED_FILES[0]));
+		const local = getCacheKey(event.request.url || '');
+		const isCacheable = local !== '' && FULL_CACHE.includes(local);
 		if (isNavigate || isCacheable) {
 			event.respondWith((async () => {
 				// Try to use cache first
@@ -112,7 +133,7 @@ self.addEventListener(
 					if (missing) {
 						try {
 							// Try network if some cached file is missing (so we can display offline page in case).
-							const response = await fetchAndCache(event, cache, isCacheable);
+							const response = await fetchAndCache(event, cache, isCacheable, local);
 							return response;
 						} catch (e) {
 							// And return the hopefully always cached offline page in case of network failure.
@@ -121,7 +142,7 @@ self.addEventListener(
 						}
 					}
 				}
-				let cached = await cache.match(event.request);
+				let cached = await cache.match(isCacheable ? local : event.request);
 				if (cached != null) {
 					if (ENSURE_CROSSORIGIN_ISOLATION_HEADERS) {
 						cached = ensureCrossOriginIsolationHeaders(cached);
@@ -129,7 +150,7 @@ self.addEventListener(
 					return cached;
 				}
 				// Try network if don't have it in cache.
-				const response = await fetchAndCache(event, cache, isCacheable);
+				const response = await fetchAndCache(event, cache, isCacheable, local);
 				return response;
 			})());
 		} else if (ENSURE_CROSSORIGIN_ISOLATION_HEADERS) {
