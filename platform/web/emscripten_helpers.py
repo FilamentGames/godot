@@ -59,13 +59,16 @@ def create_template_zip(env, js, wasm, side):
     service_worker = "#misc/dist/html/service-worker.js"
     if env.editor_build:
         # HTML
-        html = "#misc/dist/html/editor.html"
+        html = "#misc/dist/html/index.html"
         cache = [
-            "godot.editor.html",
+            "index.html",
             "offline.html",
             "godot.editor.js",
             "godot.editor.audio.worklet.js",
             "godot.editor.audio.position.worklet.js",
+            "brotli-polyfill.mjs",
+            "scripts/boot.mjs",
+            "scripts/editor.mjs",
             "logo.svg",
             "favicon.png",
             "inter-regular.woff2",
@@ -95,7 +98,14 @@ def create_template_zip(env, js, wasm, side):
         }
         html = env.Substfile(target="#bin/godot${PROGSUFFIX}.html", source=html, SUBST_DICT=subst_dict)
         in_files.append(html)
-        out_files.append(zip_dir.File(binary_name + ".html"))
+        out_files.append(zip_dir.File("index.html"))
+        # Module scripts (landing page boot, editor startup, brotli fetch polyfill).
+        in_files.append("#misc/dist/html/brotli-polyfill.mjs")
+        out_files.append(zip_dir.File("brotli-polyfill.mjs"))
+        in_files.append("#misc/dist/html/scripts/boot.mjs")
+        out_files.append(zip_dir.File("scripts/boot.mjs"))
+        in_files.append("#misc/dist/html/scripts/editor.mjs")
+        out_files.append(zip_dir.File("scripts/editor.mjs"))
         # And logo/favicon
         in_files.append("#misc/dist/html/logo.svg")
         out_files.append(zip_dir.File("logo.svg"))
