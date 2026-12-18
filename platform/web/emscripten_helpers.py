@@ -59,32 +59,26 @@ def create_template_zip(env, js, wasm, side):
     service_worker = "#misc/dist/html/service-worker.js"
     if env.editor_build:
         # HTML
-        html = "#misc/dist/html/editor.html"
+        html = "#misc/dist/html/index.html"
         cache = [
-            "godot.editor.html",
+            "index.html",
             "offline.html",
             "godot.editor.js",
             "godot.editor.audio.worklet.js",
             "godot.editor.audio.position.worklet.js",
+            "brotli-polyfill.mjs",
+            "scripts/boot.mjs",
+            "scripts/editor.mjs",
             "logo.svg",
             "favicon.png",
             "inter-regular.woff2",
             "inter-bold.woff2",
         ]
-        include_brotli = env["brotli_decompression"]
-        opt_cache = ["godot.editor.wasm"]
-        brotli_script = ""
-        coi_reload = ""
-        if include_brotli:
-            opt_cache.append("brotli-decode.min.js")
-            with open(env.File("#misc/dist/html/brotli-fetch.html.part").abspath, encoding="utf-8") as f:
-                brotli_script = f.read().rstrip("\n")
-        if env["wait_for_coors"]:
-            with open(env.File("#misc/dist/html/coi-reload.html.part").abspath, encoding="utf-8") as f:
-                coi_reload = f.read().rstrip("\n")
+        # Brotli decoding and the cross-origin isolation reload are handled by brotli-polyfill.mjs
+        # and scripts/boot.mjs. The polyfill loads brotli-decode.min.js on demand, only when the
+        # browser lacks native DecompressionStream('brotli'), so it is optional-cached.
+        opt_cache = ["godot.editor.wasm", "brotli-decode.min.js"]
         subst_dict = {
-            "___GODOT_BROTLI_SCRIPT___": brotli_script,
-            "___GODOT_COI_RELOAD___": coi_reload,
             "___GODOT_VERSION___": get_build_version(False),
             "___GODOT_NAME___": "GodotEngine",
             "___GODOT_CACHE___": json.dumps(cache),
@@ -95,7 +89,14 @@ def create_template_zip(env, js, wasm, side):
         }
         html = env.Substfile(target="#bin/godot${PROGSUFFIX}.html", source=html, SUBST_DICT=subst_dict)
         in_files.append(html)
-        out_files.append(zip_dir.File(binary_name + ".html"))
+        out_files.append(zip_dir.File("index.html"))
+        # Module scripts (landing page boot, editor startup, brotli fetch polyfill).
+        in_files.append("#misc/dist/html/brotli-polyfill.mjs")
+        out_files.append(zip_dir.File("brotli-polyfill.mjs"))
+        in_files.append("#misc/dist/html/scripts/boot.mjs")
+        out_files.append(zip_dir.File("scripts/boot.mjs"))
+        in_files.append("#misc/dist/html/scripts/editor.mjs")
+        out_files.append(zip_dir.File("scripts/editor.mjs"))
         # And logo/favicon
         in_files.append("#misc/dist/html/logo.svg")
         out_files.append(zip_dir.File("logo.svg"))
@@ -118,9 +119,8 @@ def create_template_zip(env, js, wasm, side):
         out_files.append(zip_dir.File("manifest.json"))
         in_files.append("#misc/dist/html/offline.html")
         out_files.append(zip_dir.File("offline.html"))
-        if include_brotli:
-            in_files.append("#misc/dist/html/brotli-decode.min.js")
-            out_files.append(zip_dir.File("brotli-decode.min.js"))
+        in_files.append("#misc/dist/html/brotli-decode.min.js")
+        out_files.append(zip_dir.File("brotli-decode.min.js"))
         in_files.append("#thirdparty/fonts/Inter_Regular.woff2")
         out_files.append(zip_dir.File("inter-regular.woff2"))
         in_files.append("#thirdparty/fonts/Inter_Bold.woff2")
