@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no">
+		<meta name="author" content="Godot Engine">
+		<meta name="description" content="Use the Godot Engine editor directly in your web browser, without having to install anything.">
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="application-name" content="Godot">
+		<meta name="apple-mobile-web-app-title" content="Godot">
+		<meta name="theme-color" content="#202531">
+		<meta name="msapplication-navbutton-color" content="#202531">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+		<meta name="msapplication-starturl" content="/latest">
+		<meta property="og:site_name" content="Godot Engine Web Editor">
+		<meta property="og:url" name="twitter:url" content="https://editor.godotengine.org/releases/stable/">
+		<meta property="og:title" name="twitter:title" content="Free and open source 2D and 3D game engine">
+		<meta property="og:description" name="twitter:description" content="Use the Godot Engine editor directly in your web browser, without having to install anything.">
+		<meta property="og:image" name="twitter:image" content="https://godotengine.org/assets/share-image.webp">
+		<meta property="og:type" content="website">
+		<meta name="twitter:card" content="summary">
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="favicon.png">
+		<link rel="apple-touch-icon" type="image/png" href="favicon.png">
+		<link rel="manifest" href="manifest.json">
+		<link rel="preload" href="inter-regular.woff2" as="font" crossorigin="anonymous">
+		<link rel="preload" href="inter-bold.woff2" as="font" crossorigin="anonymous">
+		<link rel="preload" href="godot.editor.wasm" as="fetch" type="application/wasm" crossorigin="anonymous">
+		<title>Godot Engine Web Editor (___GODOT_VERSION___)</title>
+		<style>
+			/* Use Inter in the same configuration as used in the editor (e.g. alternate lowercase `l`). */
+			@font-face {
+				font-family: "Inter";
+				src: url("inter-regular.woff2");
+				font-weight: 400;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			@font-face {
+				font-family: "Inter";
+				src: url("inter-bold.woff2");
+				font-weight: 700;
+				font-style: normal;
+				font-display: swap;
+			}
+
+			html,
+			body,
+			button,
+			input {
+				/* Apply a modern sans-serif font stack in case the Inter font fails to load. */
+				font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+				font-size: 14px;
+				font-feature-settings: "calt" 0, "ss04" 1, "tnum" 1;
+			}
+
+			*:focus-visible {
+				/* More visible outline for better keyboard navigation. */
+				outline: 0.1875rem solid #538dda;
+				/* Make the outline always appear above other elements. */
+				/* Otherwise, one of its sides can be hidden by tabs in the Download and More layouts. */
+				position: relative;
+			}
+
+			body {
+				touch-action: none;
+				margin: 0;
+				border: 0 none;
+				padding: 0;
+				font-size: 14px;
+				text-align: center;
+				background-color: #262626;
+				overflow: hidden;
+			}
+
+			h2 {
+				font-size: 21px;
+			}
+
+			a {
+				color: hsl(205, 100%, 75%);
+				text-decoration-color: hsla(205, 100%, 75%, 0.3);
+				text-decoration-thickness: 0.125rem;
+			}
+
+			a:hover {
+				filter: brightness(117.5%);
+			}
+
+			a:active {
+				filter: brightness(82.5%);
+			}
+
+			.welcome-modal {
+				position: fixed;
+				z-index: 1;
+				left: 0;
+				top: 0;
+				width: 100%;
+				height: 100%;
+				overflow: auto;
+				background-color: hsla(0, 0%, 0%, 0.5);
+				text-align: left;
+			}
+
+			.welcome-modal-title {
+				text-align: center;
+			}
+
+			.welcome-modal-content {
+				background-color: #262626;
+				box-shadow: 0 0.25rem 0.25rem hsla(0, 0%, 0%, 0.5);
+				line-height: 1.5;
+				max-width: 38rem;
+				margin: 4rem auto 0 auto;
+				color: white;
+				border-radius: 0.5rem;
+				padding: 0.125rem 1.25rem 1.25rem 1.25rem;
+			}
+
+			#canvas, #gameCanvas {
+				display: block;
+				margin: 0;
+				color: white;
+			}
+
+			/* Don't show distracting focus outlines for the main tabs' contents. */
+			#dialog-editor canvas:focus,
+			#game-overlay canvas:focus,
+			#canvas:focus,
+			#gameCanvas:focus {
+				outline: none;
+			}
+
+			.godot {
+				color: #d0d0d0;
+				background-color: #1b1b1b;
+				background-image: linear-gradient(to bottom, #403e48, #35333c);
+				border: 1px solid #484848;
+				box-shadow: 0 0 1px 1px #141414;
+			}
+
+			.btn {
+				appearance: none;
+				color: #d0d0d0;
+				background-color: #424242;
+				border: 1px solid #484848;
+				/* Vertically center button text. */
+				padding: 0.4375rem 0.5625rem 0.5rem;
+				margin: 0 0.5rem;
+				border-radius: 0.25rem;
+			}
+
+			.btn:not(:disabled):hover {
+				color: #e4e4e4;
+				background-color: #4d4d4d;
+				border-color: #535353;
+			}
+
+			.btn:active {
+				color: #e5e5e5;
+				background-color: #505050;
+				border-color: #565656;
+			}
+
+			.btn:disabled {
+				color: #7f7f7f;
+				background-color: #3a3a3a;
+				border-color: #3a3a3a;
+			}
+
+			/* Status dialog */
+
+			dialog {
+				border: none;
+				padding: 0;
+			}
+
+			#dialog-status:not([open]) {
+				display: none;
+			}
+
+			#dialog-status[open] {
+				width: 200px;
+				height: 200px;
+				box-sizing: border-box;
+				display: grid;
+				grid-template-rows: 1fr 1fr;
+				padding: 1rem;
+				background-color: #1b1b1b;
+				color: #d0d0d0;
+			}
+
+			#dialog-status #status-loading {
+				grid-row: 1;
+				place-self: center;
+				font-size: 1.25rem;
+				font-weight: 700;
+			}
+
+			#dialog-status #status-progress,
+			#dialog-status #status-indeterminate,
+			#dialog-status #status-notice {
+				grid-row: 2;
+				place-self: center;
+				display: none;
+			}
+
+			#dialog-status #status-progress {
+				width: 100%;
+				max-width: 168px;
+				height: 7px;
+				background-color: #38363A;
+				border: 1px solid #444246;
+				padding: 1px;
+				box-shadow: 0 0 2px 1px #1B1C22;
+				border-radius: 2px;
+			}
+
+			#dialog-status #status-progress-inner {
+				height: 100%;
+				width: 0;
+				box-sizing: border-box;
+				transition: width 0.5s linear;
+				background-color: #202020;
+				border: 1px solid #222223;
+				box-shadow: 0 0 1px 1px #27282E;
+				border-radius: 3px;
+			}
+
+			#dialog-status #status-indeterminate {
+				position: relative;
+				width: 42px;
+				height: 42px;
+				transform-origin: center center;
+				animation: status-indeterminate-spin 0.8s steps(8) infinite;
+			}
+
+			@keyframes status-indeterminate-spin {
+				to {
+					transform: rotate(360deg);
+				}
+			}
+
+			#dialog-status #status-indeterminate > div {
+				position: absolute;
+				left: calc(50% - 5.25px);
+				top: 0;
+				width: 4.5px;
+				height: 0;
+				border-style: solid;
+				border-width: 9px 3px 0 3px;
+				border-color: #2b2b2b transparent transparent transparent;
+				transform-origin: center 21px;
+			}
+
+			/* Spinner animation.*/
+			#dialog-status #status-indeterminate > div:nth-child(1) {
+				transform: rotate(22.5deg);
+				border-top-color: #dfdfdf;
+			}
+
+			/* Keyframes for the spinner animation, doing it this way keeps the animation playing while the WASM is loading. */
+			#dialog-status #status-indeterminate > div:nth-child(2) { transform: rotate(67.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(3) { transform: rotate(112.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(4) { transform: rotate(157.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(5) { transform: rotate(202.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(6) { transform: rotate(247.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(7) { transform: rotate(292.5deg); }
+			#dialog-status #status-indeterminate > div:nth-child(8) { transform: rotate(337.5deg); }
+
+			#dialog-status #status-notice {
+				max-width: 100%;
+				overflow: auto;
+				line-height: 1.3;
+				padding: 4px 6px;
+			}
+
+			/* Landing page */
+			#landing {
+				position: fixed;
+				inset: 0;
+				z-index: 5;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 1.25rem;
+				padding: 1.5rem;
+				box-sizing: border-box;
+				background-color: #262626;
+				color: #e0e0e0;
+			}
+
+			#landing.hidden {
+				display: none;
+			}
+
+			#landing img {
+				width: min(60vw, 20rem);
+				height: auto;
+			}
+
+			#landing h1 {
+				margin: 0;
+				font-size: 1.75rem;
+			}
+
+			#landing p {
+				margin: 0;
+				max-width: 32rem;
+				line-height: 1.5;
+				font-size: 1rem;
+			}
+
+			#landing-progress {
+				width: min(80vw, 20rem);
+				height: 6px;
+				background-color: #38363A;
+				border-radius: 3px;
+				overflow: hidden;
+			}
+
+			#landing-progress-inner {
+				height: 100%;
+				width: 0;
+				background-color: #538dda;
+				transition: width 0.3s linear;
+			}
+
+			#start-btn {
+				margin: 0;
+				padding: 0.75rem 2.5rem;
+				font-size: 1.125rem;
+				font-weight: 700;
+				cursor: pointer;
+			}
+
+			#start-btn:disabled {
+				cursor: default;
+			}
+
+			/* Positioned/sized from C++ via `godotGameEmbed` to track the Game View
+			   panel's embedded-process control, so it overlays the editor rather than
+			   covering the whole page. See `library_godot_game_embed.js`. */
+			#game-overlay {
+				display: none;
+				position: fixed;
+				background-color: black;
+				overflow: hidden;
+				z-index: 10;
+			}
+
+			#game-overlay.visible {
+				display: block;
+			}
+
+			#game-overlay canvas {
+				display: block;
+				width: 100%;
+				height: 100%;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="landing">
+			<img src="logo.svg" alt="Godot Engine logo">
+			<h1>Godot Engine Web Editor</h1>
+			<p>Build 2D and 3D games right in your browser, with nothing to install. Your project is loading in the background; press Start when you're ready.</p>
+			<div id="landing-progress"><div id="landing-progress-inner"></div></div>
+			<button id="start-btn" class="btn" disabled>Loading…</button>
+		</div>
+		<div id="dialogs">
+			<dialog id="dialog-editor">
+				<canvas id="editor-canvas">
+					HTML5 canvas appears to be unsupported in the current browser.<br >
+					Please try updating or use a different browser.
+				</canvas>
+			</dialog>
+			<div id="game-overlay">
+				<canvas id="game-canvas">
+					HTML5 canvas appears to be unsupported in the current browser.<br >
+					Please try updating or use a different browser.
+				</canvas>
+			</div>
+			<dialog id="dialog-status">
+				<div id="status-loading">Loading...</div>
+				<div id="status-progress" oncontextmenu="event.preventDefault();">
+					<div id="status-progress-inner"></div>
+				</div>
+				<div id="status-indeterminate" oncontextmenu="event.preventDefault();">
+					<div></div>
+					<div></div>
+					<div></div>
+					<div></div>
+					<div></div>
+					<div></div>
+					<div></div>
+					<div></div>
+				</div>
+				<div id="status-notice" class="godot"></div>
+			</dialog>
+		</div>
+		<script src="./godot.editor.js"></script>
+		<script type="module" src="./brotli-polyfill.mjs"></script>
+		<script type="module" src="./scripts/boot.mjs"></script>
+	</body>
+</html>
